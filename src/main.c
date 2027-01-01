@@ -1,10 +1,11 @@
 #define _GNU_SOURCE
 #include "base.h"
 #include "data.h"
-#include "ime.h"
 #include "ui.h"
 #include "draw.h"
 #include "wire.h"
+#include "bus.h"
+#include "fcitx.h"
 #include "session.h"
 #include "input.h"
 #include "window.h"
@@ -19,23 +20,19 @@ static void help(void){
         "  --overlay          表示領域を予約しない\n"
         "  --height 35..70    高さの割合（既定52）\n"
         "  --monitor N        出力番号（先頭0）\n"
-        "  --vk               仮想キー専用。既存のIMEがある場合は直接入力に切替\n"
-        "  --check            Waylandの機能を照会\n"
-        "  --convert 読み     内蔵辞書の候補を確認\n"
+        "  --vk               手動入力のみ（IMEを直接入力に切替）\n"
+        "  --check            Wayland と Fcitx5 の接続を確認\n"
         "  --self-test        オフラインテスト\n"
         "  --licenses         素材の出典とライセンス\n");
 }
 static void verify(bool ok){if(!ok)fail("self-test failed");}
 static void selftest(void){
-    static const U *const samples[][2]={
-        {u"にほんご",u"日本語"},{u"きーぼーど",u"キーボード"},
-        {u"りもーとですくとっぷ",u"リモートデスクトップ"},
-        {u"このこーどをしゅうせいして",u"このコードを修正して"},
-        {u"にほんごをにゅうりょくする",u"日本語を入力する"}};
-    for(int i=0;i<LEN(samples);i++){
-        convert(samples[i][0]);verify(ncand>0&&same(candidates[0],samples[i][1]));
-        for(int j=0;candidates[0][j];j++)verify(glyphs[candidates[0][j]]!=NULL);
-    }
+    char roman[3*INPUT_MAX+1];
+    verify(romanize(u"にほんご",roman)&&eq(roman,"nihoxngo"));
+    verify(romanize(u"んあっちゃゔぢづゎ",roman)&&eq(roman,"xnaxtutixyavudiduxwa"));
+    for(int i=0;i<LEN(rows[JP]);i++)verify(romanize(rows[JP][i],roman));
+    for(int i=0;i<LEN(groups);i++)verify(romanize(groups[i],roman));
+    verify(!romanize(u"改行",roman));
     for(int i=0;i<LEN(groups);i++){
         U c=groups[i][0];
         for(int j=0;groups[i][j];j++){verify(c==groups[i][j]&&glyphs[c]);c=modify(c);}
@@ -68,15 +65,13 @@ static void selftest(void){
     verify(xkb_code(0,SEND_RETURN)-8==28&&eq(special_keys[SEND_RETURN].sym,"Return"));
     for(int i=0;i<LEN(text_codes);i++)verify(text_codes[i]!=36&&text_codes[i]!=104);
     verify(!deliver(u"\r",TEXT)&&!deliver(u"\n",TEXT));
-    blocked=true;act(ENTER,0,0);verify(!ui.collapsed&&ui.warning);
-    blocked=false;hasVK=false;act(ENTER,0,0);
+    hasVK=false;act(ENTER,0,0);
     verify(!ui.collapsed&&same(ui.warning,u"Enter 非対応"));
     unmap(pixels,width*height*4);
-    out("OK   dictionary / renderer / flick / two-tap / kana / Enter\n");
+    out("OK   romaji / renderer / flick / two-tap / kana / Enter\n");
 }
 int app(int argc,char **argv,char **env){
     bool check=false,test=false,start=false,stop=false;
-    int readings=0;
     for(int i=1;i<argc;i++){
         const char *arg=argv[i];
         if(eq(arg,"--help")||eq(arg,"-h")){help();return 0;}
@@ -92,24 +87,12 @@ int app(int argc,char **argv,char **env){
         else if(eq(arg,"--self-test"))test=true;
         else if(eq(arg,"--height")&&i+1<argc){percent=parse(argv[++i]);if(percent<35||percent>70)fail("--height 35..70");}
         else if(eq(arg,"--monitor")&&i+1<argc){monitor=parse(argv[++i]);if(monitor<0)fail("--monitor N");}
-        else if(eq(arg,"--convert")&&i+1<argc){readings=i+1;break;}
         else fail("オプションを確認してください (--help)");
     }
-    if((stop&&argc!=2)||(start&&(check||test||readings)))fail("--start / --stop の指定を確認してください");
+    if((stop&&argc!=2)||(start&&(check||test)))fail("--start / --stop の指定を確認してください");
     if(start||stop)session(stop,env);
     init_data();
     if(test){selftest();return 0;}
-    if(readings){
-        for(int j=readings;j<argc;j++){
-            U s[INPUT_MAX+1];if(!decode(s,argv[j],INPUT_MAX))fail("ひらがな64文字以内で指定してください");
-            convert(s);
-            for(int i=0;i<lo(9,ncand);i++){
-                char b[OUTPUT_MAX*3+1];encode(b,candidates[i]);if(i)out("  ");out(b);
-            }
-            out("\n");
-        }
-        return 0;
-    }
     run_display(env,check);
     return 0;
 }

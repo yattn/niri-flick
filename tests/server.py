@@ -60,11 +60,7 @@ layer=compose('zwlr_layer_surface_v1',
               [('configure','uuu'),('closed','')])
 shell=compose('zwlr_layer_shell_v1',
               [('get_layer_surface','no?ous',layer,surface,output,None,None)],[])
-im=compose('zwp_input_method_v2',
-           [('commit_string','s'),('preedit','sii'),('delete','uu'),('commit','u')],
-           [('activate',''),('deactivate',''),('surrounding','suu'),('cause','u'),
-            ('content_type','uu'),('done',''),('unavailable','')])
-manager=compose('zwp_input_method_manager_v2',[('get_input_method','on',seat,im)],[])
+manager=compose('zwp_virtual_keyboard_manager_v1',[],[])
 def emit(target,op,*values):
     args=(Arg*len(values))()
     for a,v in zip(args,values):
@@ -103,9 +99,6 @@ def receive(_,target,op,desc,a):
         if name==b'create_surface':create(client,surface,1,a[0].n)
         if name==b'get_pointer':create(client,pointer,5,a[0].n)
         if name==b'get_touch':create(client,touch,5,a[0].n)
-        if name==b'get_input_method':
-            assert a[0].o==created[seat.name]
-            create(client,im,1,a[1].n)
         if name==b'get_layer_surface':
             assert a[1].o==created[surface.name] and a[2].o==created[output.name]
             assert a[3].n==3 and a[4].s==b'niri-flick'
@@ -122,8 +115,10 @@ def receive(_,target,op,desc,a):
             if not any(item[0]=='buffer' for item in seen):
                 emit(created[layer.name],0,19,134,112)
             elif seen[-1][1]<256:
-                emit(created[im.name],0)
-                emit(created[im.name],5)
+                p=created[pointer.name]
+                emit(p,0,1,created[surface.name],50*256,50*256)
+                emit(p,3,2,100,272,1)
+                emit(p,3,3,110,272,0)
             else:emit(created[layer.name],1)
         return 0
     except Exception as e:
@@ -138,7 +133,7 @@ def main():
         assert make_global(d,C.byref(g),min(g.ver,5 if g==seat else (2 if g==output else 1)),i+1,bind)
     server,child=socket.socketpair()
     assert new_client(d,server.detach())
-    proc=subprocess.Popen([os.getenv('BIN','./niri-flick'),'--collapsed'],
+    proc=subprocess.Popen([os.getenv('BIN','./niri-flick'),'--collapsed','--vk'],
         env={'WAYLAND_SOCKET':str(child.fileno())},pass_fds=[child.fileno()])
     child.close()
     try:

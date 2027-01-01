@@ -16,7 +16,7 @@ static void global(const u32 *p,int words){
     static const struct Target table[]={
         {"wl_compositor",COMPOSITOR,1},{"wl_shm",SHM,1},{"wl_seat",SEAT,5},
         {"wl_output",OUTPUT,2},{"zxdg_output_manager_v1",XDG_OUTPUT_MANAGER,2},
-        {"zwlr_layer_shell_v1",LAYER_SHELL,1},{"zwp_input_method_manager_v2",IM_MANAGER,1},
+        {"zwlr_layer_shell_v1",LAYER_SHELL,1},
         {"zwp_virtual_keyboard_manager_v1",VK_MANAGER,1}
     };
     for(int j=0;j<LEN(table);j++){
@@ -120,8 +120,7 @@ static void event(u32 id,u32 op,const u32 *p,int n){
             configured=true;
         }
         if(op==1)quit(0);
-    }else if(id==IM)im_event(op,p,n);
-    else if(id==POINTER)pointer(op,p,n);
+    }else if(id==POINTER)pointer(op,p,n);
     else if(id==TOUCH)touch(op,p,n);
     else if(id>=FIRST_TEMP&&op==0){
         for(int i=0;i<LEN(buffers);i++)if(buffers[i].id==id)buffers[i].busy=false;
@@ -135,21 +134,17 @@ static void run_display(char **env,bool check){
     if(!bound[OUTPUT])fail("--monitor の番号を確認してください（先頭は0）");
     if(bound[XDG_OUTPUT_MANAGER])request(XDG_OUTPUT_MANAGER,1,"no",XDG_OUTPUT,OUTPUT);
     sync_server();dimensions();
-    hasVK=bound[VK_MANAGER];hasIM=bound[IM_MANAGER]&&!forceVK;
+    hasVK=bound[VK_MANAGER];
     if(check){
         out("Wayland layer-shell OK   output ");printnum(monitor);out(" / ");printnum(outputs);
-        out("   IM v2 ");out(hasIM?"yes":"no");out("   virtual keyboard ");
-        out(hasVK?"yes":"no");out("\n");
-        if(!hasVK)out("Enter 非対応 (virtual-keyboard-v1 が必要です)\n");
-        out("Dictionary ");printnum(NWORDS);out(" entries   ");printnum(NREAD);out(" readings\n");
+        out("   virtual keyboard ");out(hasVK?"yes":"no");out("\n");
     }
-    if(!hasVK&&!hasIM)fail("入力に必要な Wayland プロトコルがありません");
+    if(!hasVK)fail("Enter に必要な virtual-keyboard-v1 がありません");
+    if(!forceVK&&!fcitx_start(env,check)){
+        if(check)fail("Fcitx5 と DBus Virtual Keyboard を確認してください");
+        note("niri-flick: Fcitx5 連携なし。手動入力のみ使用できます。\n");
+    }
     if(check)return;
-    if(hasIM){
-        imReady=true;
-        request(IM_MANAGER,0,"on",SEAT,IM);
-        sync_server();
-    }
     request(COMPOSITOR,0,"n",SURFACE);
     request(LAYER_SHELL,0,"noous",LAYER,SURFACE,OUTPUT,3,"niri-flick");
     resize();request(SURFACE,6,"");

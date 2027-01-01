@@ -1,7 +1,6 @@
 /* Optional Sunshine hooks. A private FIFO lives only in XDG_RUNTIME_DIR.
  * The reader holds the lock until exit. No signalling PIDs or shell helpers. */
 #include <fcntl.h>
-#include <poll.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 static int control=-1,readyfd=-1,run_dir=-1;
@@ -72,17 +71,20 @@ static void ready(void){
     writeall(readyfd,"!",1);
     closefd(readyfd);readyfd=-1;
 }
+static void paint(void);
 static void wait_for_display(void){
-    if(control<0)return;
+    if(control<0&&busfd<0)return;
     for(;;){
-        struct pollfd f[2]={{.fd=sockfd,.events=POLLIN},{.fd=control,.events=POLLIN}};
-        long n=sys(poll,f,2,readyfd>=0?5000:-1);
+        struct pollfd f[3]={{.fd=sockfd,.events=POLLIN},{.fd=control,.events=POLLIN},
+                            {.fd=busfd,.events=POLLIN}};
+        long n=sys(poll,f,3,readyfd>=0?5000:-1);
         if(n==-4)continue;
         if(n<=0)fail("Wayland 応答待ちでタイムアウト");
         if(f[1].revents&POLLIN){
             char c=0;
-            if(sys(read,control,&c,1)==1&&c=='!'){closefd(sockfd);quit(0);}
+            if(sys(read,control,&c,1)==1&&c=='!'){hide_panel();closefd(sockfd);quit(0);}
         }
+        if(f[2].revents){pump_bus();paint();}
         if(f[0].revents)return;
     }
 }

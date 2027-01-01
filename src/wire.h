@@ -1,7 +1,7 @@
 /* Minimal Wayland client for a little-endian local Unix socket. */
 enum { DISPLAY=1,REGISTRY,COMPOSITOR,SHM,SEAT,POINTER,TOUCH,OUTPUT,
        XDG_OUTPUT_MANAGER,XDG_OUTPUT,LAYER_SHELL,SURFACE,LAYER,
-       IM_MANAGER,IM,VK_MANAGER,VK,FIRST_TEMP };
+       VK_MANAGER,VK,FIRST_TEMP };
 static int sockfd;
 /* Names above are local handles only. Servers require dense new wire IDs,
  * irrespective of which optional globals were advertised or their order. */

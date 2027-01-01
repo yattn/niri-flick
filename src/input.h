@@ -1,24 +1,4 @@
-static bool hasIM,forceVK,vkCreated,activeNext,privateNext;
-static u32 imSerial;
-static void im_event(u32 op,const u32 *p,int words){
-    if(op==0){activeNext=true;privateNext=false;}
-    if(op==1){activeNext=privateNext=false;}
-    /* No surrounding text is copied or logged. */
-    if(op==4&&words>=2)privateNext=(p[0]&0xc0)||p[1]==8||p[1]==9;
-    if(op==5){
-        imSerial++;
-        bool was=imActive,protected=blocked;
-        imActive=activeNext;blocked=privateNext&&imActive;
-        if(blocked||(!imActive&&was))collapse(true);
-        else if(imActive&&(!was||protected))collapse(false);
-    }
-    if(op==6){
-        if(imActive)collapse(true);
-        imActive=imReady=blocked=false;
-        if(!hasVK)fail("入力メソッドを取得できません。別の IME が使用中です。");
-        note("niri-flick: IME 使用中。仮想キーで入力します。右下の「あ」で開いてください。\n");
-    }
-}
+static bool vkCreated;
 /* XKB codes are evdev codes plus 8. Keep Return out of every text map. */
 static const struct {byte code; const char *name,*sym;} special_keys[]={
     [BACK]={22,"<BKSP>","BackSpace"},[PREV]={113,"<LEFT>","Left"},
@@ -83,15 +63,9 @@ static bool virtual_keys(const U *s,int special){
     return true;
 }
 static bool deliver(const U *s,int special){
-    if(blocked)return false;
     if(special==TEXT){
         if(!s||!*s)return false;
         for(const U *p=s;*p;p++)if(*p<32||(*p>=127&&*p<160))return false;
-        if(imReady&&imActive){
-            char buf[OUTPUT_MAX*3+1];encode(buf,s);
-            request(IM,0,"s",buf);request(IM,3,"u",imSerial);
-            return true;
-        }
     }
     return virtual_keys(s,special);
 }

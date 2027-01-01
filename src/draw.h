@@ -84,6 +84,7 @@ static void preview(Key k){
         const U *s=keys[ui.press].label;
         if(ui.pick<ulen(s)){glyph(x,y,h*56/100,s[ui.pick],fg[BLUE],true);return;}
     }
+    if(ui.remote&&preedit[0]){label(x,y,preedit,h*39/100,k.w-8,0xffffff,true);return;}
     if(ui.n){
         int z=h*39/100,fit=hi(1,(k.w-h/2)/hi(z,1));
         int left=hi(0,ui.pos-fit),xx=k.x+h/4;
@@ -93,8 +94,8 @@ static void preview(Key k){
         const U *mode=ui.mode==JP?u"かな入力":(ui.mode==EN?u"英字":u"数字");
         label(x,y,mode,h*29/100,k.w*6/10,0xe4e4e4,true);
         if(k.w>=h*4)
-            label(k.x+k.w-h*55/100,y,imReady&&imActive?u"自動":u"手動",h/5,h,
-                  imReady&&imActive?0x00ef84:0xffbc45,false);
+            label(k.x+k.w-h*55/100,y,imReady?u"自動":u"手動",h/5,h,
+                  imReady?0x00ef84:0xffbc45,false);
     }
 }
 static void draw(void){

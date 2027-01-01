@@ -67,7 +67,10 @@ class Compositor:
         if 'TRACE' in os.environ:print(obj,t,op,list(array.array('I',b)),file=sys.stderr,flush=True)
         if t=='display':
             if op==0:
-                self.send(i,0,self.next());self.free(i)
+                # Send done and delete_id in one flush. A --check client
+                # may disconnect immediately after its last sync.
+                self.sock.sendall(struct.pack('<IHHIIHHI',i,0,12,self.next(),1,1,12,i))
+                self.objects.pop(i,None)
             else:
                 self.objects[i]='registry'
                 for n,g in enumerate(self.globals):

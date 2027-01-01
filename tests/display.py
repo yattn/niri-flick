@@ -1,9 +1,9 @@
 """Exercise a real process, wire frames, file descriptors and XKB decoding.
-The socketpair replaces the compositor only. No desktop or input client needed.
+Socketpairs replace the compositor and the session bus. No live desktop needed.
 """
 import os,sys,subprocess,ctypes as C,threading,time
 from wayland import Compositor,uint,string
-from pathlib import Path
+from fcitx import Fcitx, BUS, NAME, OWNER, strings
 
 P=C.c_void_p
 I=C.c_uint
@@ -22,30 +22,30 @@ free_state=fn("state_unref",None,P)
 free_map=fn("keymap_unref",None,P)
 
 class Display(Compositor):
-    def __init__(self,mode="ime",touch=False,extra=()):
+    def __init__(self,mode="ime",touch=False,extra=(),im="keyboard-us"):
         super().__init__()
         if touch:os.environ["TOUCH"]="1"
         else:os.environ.pop("TOUCH",None)
         self.globals+=['zwp_virtual_keyboard_manager_v1','zwp_input_method_manager_v2',
                        'zxdg_output_manager_v1']
         self.versions+=[1,1,3]
-        if mode=='im-only':
-            k=self.globals.index('zwp_virtual_keyboard_manager_v1')
-            del self.globals[k],self.versions[k]
         self.mode=mode
         self.events=[]
         self.return_map=False
-        self.staged=None
-        self.commits=[]
-        self.done=0
         self.xkb=None
         self.symbols=[]
-        self.ime=None
         self.state=None
         self.output=''
+        self.bus=Fcitx(mode=="busy",im) if mode in ("busy","ime") else None
+        self.commits=self.bus.commits if self.bus else []
+        env={k:v for k,v in os.environ.items() if k in ("WAYLAND_SOCKET","ASAN_OPTIONS")}
+        fds=[self.fd]
+        if self.bus:
+            fds.append(self.bus.fd)
+            env["NIRI_FLICK_DBUS_FD"]=str(self.bus.fd)
         self.proc=subprocess.Popen([os.getenv("BIN","./niri-flick"),'--collapsed',*extra],
-                    env={k:v for k,v in os.environ.items() if k in ("WAYLAND_SOCKET","ASAN_OPTIONS")},
-                    pass_fds=(self.fd,),stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+                    env=env,pass_fds=fds,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        if self.bus:os.close(self.bus.fd)
         os.close(self.fd)
         self.reader=threading.Thread(target=self.run,daemon=True)
         self.reader.start()
@@ -56,27 +56,14 @@ class Display(Compositor):
             time.sleep(.005)
         if self.proc.poll() is not None: print(self.proc.communicate())
         raise AssertionError((reason,self.frame,self.commits,self.output,self.error))
-    def focus(self,on=True,secret=False):
-        self.send(self.ime,0 if on else 1)
-        if on:self.send(self.ime,4,0,8 if secret else 0)
-        self.send(self.ime,5);self.done+=1
+    def focus(self,on=True):
+        self.bus.notify("ShowVirtualKeyboard" if on else "HideVirtualKeyboard")
     def handle(self,obj,op,b):
         t=self.objects.get(obj)
         if t=='zxdg_output_manager_v1':
             assert op==1
             self.objects[uint(b)]='xdg_output';self.send(uint(b),1,1280,720)
             self.send(uint(b),2)
-        elif t=='zwp_input_method_manager_v2':
-            assert op==0
-            self.ime=uint(b,4);self.objects[self.ime]='ime'
-            if self.mode=='busy':self.send(self.ime,6)
-        elif t=='ime':
-            assert op in (0,3)
-            if op==0:self.staged=string(b)
-            else:
-                assert self.staged and uint(b)==self.done and not {'\n','\r'}.intersection(self.staged)
-                self.commits.append(self.staged)
-                self.staged=None
         elif t=='zwp_virtual_keyboard_manager_v1':
             assert op==0
             self.objects[uint(b,4)]='vk'
@@ -123,6 +110,8 @@ class Display(Compositor):
             except OSError:pass
         if self.xkb:free_state(self.state);free_map(self.xkb)
         self.sock.close()
+        assert "zwp_input_method_manager_v2" not in self.objects.values()
+        if self.bus:self.bus.close()
         if self.shots:self.shots.cleanup()
     def press(self,x,y,dx=0,dy=0):
         _,w,h=self.frame
@@ -150,6 +139,9 @@ def exercise(mode,touch=False):
     d.press(.955,.9)  # Enter while composing must preserve all text.
     d.press(.91,.7)
     d.shot("convert")
+    if mode=="ime":
+        assert d.bus.keys==list(map(ord,"nihoxngo ")), d.bus.keys
+        assert d.bus.im=="mozc"
     d.press(.955,.9)  # Enter on a candidate must never accept or send.
     assert not d.commits and not d.events
     d.press(.865,.9)
@@ -160,7 +152,7 @@ def exercise(mode,touch=False):
     if mode=='ime':
         assert d.commits==['日本語'] and not d.symbols,(d.commits,d.output)
     else:
-        assert not d.commits and d.output=='日本語',(d.output,d.symbols)
+        assert not d.commits and d.output=='にほんご',(d.output,d.symbols)
     before=len(d.events)
     d.press(.955,.9)
     d.wait(lambda:d.frame[1]<150,'closed after Enter')
@@ -169,18 +161,17 @@ def exercise(mode,touch=False):
     assert d.symbols.count(0xff0d)==1
     if mode=='ime':
         assert d.commits==['日本語']
-        d.focus(False);d.focus(True,True)
-        time.sleep(.04)
+        assert d.bus.im=="keyboard-us"
+        d.bus.notify("ShowVirtualKeyboard",sender=":1.99")
+        time.sleep(.05)
         assert d.frame[1]<150
-        d.press(.5,.5)
-        assert d.frame[1]<150
-        d.focus(False);d.focus()
+        d.focus()
         d.wait(lambda:d.frame[1]>500,'reopened')
         d.press(.5,.3);d.focus(False)
         d.wait(lambda:d.frame[1]<150,'focus out')
         assert d.commits==['日本語']
     else:
-        assert not d.commits and d.output=='日本語\r',(d.output,d.symbols)
+        assert not d.commits and d.output=='にほんご\r',(d.output,d.symbols)
         d.press(.5,.5)
         d.press(.91,.3)
         assert d.symbols[-1]==0xff08
@@ -193,12 +184,12 @@ def exercise(mode,touch=False):
         d.press(.955,.9)
         assert d.events[-2:]==[(28,1),(28,0)]
         assert d.symbols.count(0xff0d)==2
-        if mode=='vk':assert d.ime is None
+        if mode=="busy":assert not d.bus.keys and "ShowVirtualKeyboard" not in d.bus.sent
     d.close()
     print("PASS",mode,"touch" if touch else "mouse")
 
-def check_options(mode):
-    d=Display(mode,True,('--keep-open','--two-tap'))
+def check_options():
+    d=Display("ime",True,('--keep-open','--two-tap'),"mozc")
     d.wait(lambda:d.frame and d.frame[1]<150,'min')
     d.focus()
     d.wait(lambda:d.frame[1]>500,'open')
@@ -207,24 +198,47 @@ def check_options(mode):
     assert not d.events and not d.commits
     d.press(.37,.10)
     d.press(.865,.90)
-    assert d.commits==['に'] and d.frame[1]>500
+    assert d.commits==['に'] and d.frame[1]>500 and d.bus.im=="mozc"
     d.press(.955,.90)
-    assert d.frame[1]>500 and d.commits==['に']
-    if mode=='im-only':
-        assert not d.events and not d.symbols
-        d.shot('unsupported')
-    else:
-        assert d.events==[(28,1),(28,0)]
-        d.press(.09,.50)
-        d.press(.28,.30)
-        assert d.commits==['に','1']
-        d.press(.955,.90)
-        assert d.events==[(28,1),(28,0)]*2 and d.frame[1]>500
+    assert d.events==[(28,1),(28,0)] and d.frame[1]>500
+    d.press(.09,.50)
+    d.press(.28,.30)
+    assert d.commits==['に','1'] and d.bus.im=="mozc"
+    d.press(.955,.90)
+    assert d.events==[(28,1),(28,0)]*2 and d.frame[1]>500
     d.close()
-    print("PASS",mode,"two-tap / keep-open / Enter")
+    print("PASS two-tap / keep-open / mode restoration")
+
+def check_candidates():
+    d=Display()
+    d.wait(lambda:d.frame and d.frame[1]<150,'min')
+    d.focus()
+    d.wait(lambda:d.frame[1]>500,'open')
+    d.press(.50,.30)
+    d.press(.91,.70)
+    d.press(.91,.30)
+    assert not d.commits and d.bus.keys[-2:]==[0xff1b]*2
+    d.press(.09,.70)
+    d.press(.865,.90)
+    assert d.commits==["カ"]
+    d.press(.50,.30)
+    d.press(.91,.70)
+    d.press(.50,.10)
+    assert d.bus.selection==[1] and not d.events
+    d.press(.865,.90)
+    assert d.commits==["カ","ユーザー辞書"] and not d.events
+    d.press(.50,.30)
+    d.press(.91,.70)
+    d.bus.send(4,BUS,"sss",strings(NAME,OWNER,""),path="/org/freedesktop/DBus",
+                 iface=BUS,member="NameOwnerChanged")
+    time.sleep(.08)
+    d.press(.865,.90)
+    assert d.commits==["カ","ユーザー辞書"] and not d.events
+    d.close()
+    print("PASS candidate selection / cancel / F7 / owner loss")
 
 if __name__=='__main__':
     for mode in ['ime','busy','vk']:
         for touch in [False,True]:exercise(mode,touch)
-    check_options('ime')
-    check_options('im-only')
+    check_options()
+    check_candidates()

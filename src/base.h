@@ -9,7 +9,9 @@
 #include <sys/un.h>
 #include <linux/memfd.h>
 #include <time.h>
-#include "stats.h"
+#include <poll.h>
+
+enum { INPUT_MAX=64, OUTPUT_MAX=192, CHOICES=32 };
 
 typedef uint8_t byte;
 typedef uint16_t U;
@@ -64,16 +66,6 @@ static int ulen(const U *s){int n=0;while(s[n])n++;return n;}
 static bool same(const U *a,const U *b){while(*a&&*a==*b){a++;b++;}return *a==*b;}
 static void ucopy(U *d,const U *s){while((*d++=*s++));}
 static U kata(U c){return c>=0x3041&&c<=0x3096?c+0x60:c;}
-static int encode(char *dst,const U *s){
-    int n=0;
-    while(*s){
-        U c=*s++;
-        if(c<128)dst[n++]=c;
-        else if(c<2048){dst[n++]=192|(c>>6);dst[n++]=128|(c&63);}
-        else {dst[n++]=224|(c>>12);dst[n++]=128|((c>>6)&63);dst[n++]=128|(c&63);}
-    }
-    dst[n]=0;return n;
-}
 static bool decode(U *d,const char *src,int max){
     const byte *s=(const byte*)src;
     while(*s){
